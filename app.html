@@ -134,6 +134,8 @@ footer{display:flex;flex-direction:column;align-items:center;gap:7px;padding:22p
 p>.st,#tbh>.st{display:grid}p>.st>span,#tbh>.st>span{white-space:normal}
 button .st{justify-items:center}
 </style>
+<script>/* Creo.JS köprüsü yalnızca Creo'nun gömülü tarayıcısında yüklenir */
+if(window.external&&typeof window.external.ptc!=='undefined')document.write('<script src="creojs.js"><\/script>');</script>
 </head>
 <body>
 
@@ -202,7 +204,7 @@ button .st{justify-items:center}
 <textarea id="out" readonly></textarea>
 <p class="note" id="dlmsg"></p>
 <div class="sub"><span data-t="ssolid"></span></div>
-<div class="row"><select id="sg"><option value="1" data-t="og1"></option><option value="2" data-t="og2"></option><option value="p" data-t="ogp"></option></select><select id="sf"><option value="step">STEP AP214 (.stp)</option><option value="iges">IGES 5.3 (.igs)</option><option value="stl">STL (.stl)</option></select><button id="sdl"></button></div>
+<div class="row"><select id="sg"><option value="1" data-t="og1"></option><option value="2" data-t="og2"></option><option value="p" data-t="ogp"></option></select><select id="sf"><option value="step">STEP AP214 (.stp)</option><option value="iges">IGES 5.3 (.igs)</option><option value="stl">STL (.stl)</option></select><button id="sdl"></button><button id="screo" class="sec" type="button" data-t="screo" style="display:none"></button></div>
 <p class="note" id="smsg"></p><p class="note" data-t="snote"></p><p class="note" data-t="note2"></p><p class="note" data-t="refs"></p>
 </div></div></section>
 </div>
@@ -1056,6 +1058,27 @@ $('sdl').addEventListener('click',async function(){if(!S)return;var g=$('sg').va
   rs=await saveFile(blob,name);$('smsg').textContent=rs==='saved'?T('sdone',name,f(blob.size/1048576,2),r.faces):dlMsg(rs,ext);}
  catch(e){$('smsg').textContent=T('aerr',(e&&e.message)||e);}});
 
+/* ===== Creo köprüsü: sayfa Creo'nun gömülü tarayıcısında açıldığında (Creo.JS) ===== */
+L('screo','Creo\'ya gönder','Send to Creo');L('scbusy','Creo\'ya aktarılıyor…','Importing into Creo…');
+L('scdone','Creo\'da açıldı: {0}','Opened in Creo: {0}');L('scstl','Creo\'ya gönder yalnızca STEP ve IGES ile çalışır.','Send to Creo works with STEP and IGES only.');
+L('scerr','Creo hatası: {0}','Creo error: {0}');
+
+
+var IN_CREO=(typeof CreoJS!=='undefined'&&CreoJS.isAvailable&&CreoJS.isAvailable());
+if(IN_CREO){CreoJS.$ADD_ON_LOAD(function(){$('screo').style.display='';});}
+$('screo').addEventListener('click',async function(){if(!S||!IN_CREO)return;var g=$('sg').value,fm=$('sf').value,b,nm,r,ext;
+ if(fm==='stl'){$('smsg').textContent=T('scstl');return;}
+ ext=fm==='step'?'stp':'igs';$('smsg').textContent=T('scbusy');await sleep(30);
+ try{if(g==='p'){b=[{M:meshWorld(0,true),n:solidName(0)},{M:meshWorld(1,true),n:solidName(1)}];nm='gear_pair_'+S.typ;}
+  else{var gi=g==='2'?1:0;b=[{M:meshWorld(gi,false),n:solidName(gi)}];nm=solidName(gi);}
+  r=fm==='step'?stepOf(b,nm):igesOf(b,nm);
+  var sv=await CreoJS.gearEoServer();if(!sv||!sv.ok)throw new Error((sv&&sv.err)||'server');
+  var up=await fetch('http://127.0.0.1:'+sv.port+'/gear_eo?name='+encodeURIComponent(nm+'.'+ext),{method:'POST',headers:{'Content-Type':'text/plain'},body:r.text});
+  var uj=await up.json();if(!uj||!uj.ok)throw new Error((uj&&uj.err)||('HTTP '+up.status));
+  var res=await CreoJS.gearEoImport(uj.path,fm,nm);
+  $('smsg').textContent=res&&res.ok?T('scdone',res.name):T('scerr',(res&&res.err)||'?');}
+ catch(e){$('smsg').textContent=T('scerr',(e&&e.message)||e);}});
+
 /* ===== pencere yerleşimi: taşı, daralt, varsayılana dön ===== */
 var COLS=['L','C','R'],LAY0={L:['p-g1','p-g2'],C:['p-view','p-anim','p-out'],R:['p-par','p-an','p-set','p-ai'],cl:[]},dg=null;
 function layGet(){var o={cl:[]};COLS.forEach(function(k){o[k]=[].map.call($('col'+k).children,function(e){return e.id;}).filter(function(i){return i&&i.indexOf('p-')===0;});});
@@ -1203,6 +1226,58 @@ $('aiq').addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.shiftKey&
 [].forEach.call(document.querySelectorAll('.chip'),function(c){c.addEventListener('click',function(){aiAsk(T('qp'+c.getAttribute('data-q')));});});
 $('aiclr').addEventListener('click',function(){if(aiBusy&&aiAb)aiAb.abort();aiHist=[];aiErr='';$('ailog').innerHTML='';aiUpd();});
 applyCols();applyBG();layInit();applyStatic();render();
+</script>
+<!-- Creo.JS: yalnızca Creo'nun gömülü tarayıcısında çalışır; normal tarayıcı bu bloğu yok sayar. -->
+<script type="text/creojs" id="gear_eo_bridge.creojs">
+/* gear.eo <-> Creo köprüsü.
+   1) gearEoServer: Creo.JS web sunucusunu açar, /gear_eo yoluna gelen POST gövdesini
+      (STEP/IGES metni) Creo çalışma klasörüne ham olarak kaydeder. Yalnızca bu bilgisayardan
+      gelen ve .stp/.igs uzantılı istekleri kabul eder.
+   2) gearEoImport: kaydedilen dosyayı yeni bir parça olarak içe aktarır ve pencerede açar. */
+function gearEoVal(v) { return typeof v === 'function' ? v() : v; }
+function gearEoServer() {
+  try {
+    if (!isWebServerStarted()) startWebServer(0);
+    if (!isWebServerStarted()) return { ok: false, err: 'Creo.JS web sunucusu başlatılamadı' };
+    try { removeServerHandler('/gear_eo'); } catch (e) {}
+    addServerHandler('/gear_eo', function (req, resp) {
+      var hdr = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS',
+                  'Access-Control-Allow-Headers': 'Content-Type', 'Content-Type': 'application/json' };
+      var ra = String(gearEoVal(req.remoteAddress) || ''), method = String(gearEoVal(req.method) || '').toUpperCase();
+      if (!/^(127\.|::1$|::ffff:127\.|localhost$)/i.test(ra)) { resp.writeHead(403, 'Forbidden', hdr).end('{"ok":false,"err":"yalnızca yerel"}'); return; }
+      if (method === 'OPTIONS') { resp.writeHead(204, 'No Content', hdr).end(''); return; }
+      var q = gearEoVal(req.GET) || {}, name = String(q.name || '');
+      if (!/^[A-Za-z0-9_-]{1,40}\.(stp|igs)$/.test(name)) { resp.writeHead(400, 'Bad Request', hdr).end('{"ok":false,"err":"geçersiz dosya adı"}'); return; }
+      var path = String(pfcGetCurrentSession().GetCurrentDirectory()).replace(/[\\\/]+$/, '') + '\\' + name;
+      try { req.saveToFile(path); }
+      catch (e) { resp.writeHead(500, 'Error', hdr).end(JSON.stringify({ ok: false, err: String(e && (e.message || e)) })); return; }
+      resp.writeHead(200, 'OK', hdr).end(JSON.stringify({ ok: true, path: path }));
+    });
+    return { ok: true, port: getWebServerPort() };
+  } catch (e) {
+    return { ok: false, err: String((e && (e.message || e.toString())) || e) };
+  }
+}
+function gearEoImport(path, fmt, baseName) {
+  try {
+    var s = pfcGetCurrentSession();
+    var t = fmt === 'iges' ? pfcNewModelImportType.IMPORT_NEW_IGES : pfcNewModelImportType.IMPORT_NEW_STEP;
+    var base = String(baseName).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 26).toUpperCase(), name = base, k = 1, ex;
+    while (true) {
+      ex = null;
+      try { ex = s.GetModel(name, pfcModelType.MDL_PART); } catch (e) { ex = null; }
+      if (!ex) break;
+      k++; name = base + '_' + k;
+    }
+    var m = s.ImportNewModel(path, t, pfcModelType.MDL_PART, name, null);
+    var w = s.CreateModelWindow(m);
+    m.Display();
+    w.Activate();
+    return { ok: true, name: m.FileName, path: path };
+  } catch (e) {
+    return { ok: false, err: String((e && (e.message || e.toString())) || e) };
+  }
+}
 </script>
 </body>
 </html>
