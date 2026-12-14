@@ -956,22 +956,36 @@ function zLevels(gi,b){var s=S,L=[],i,ns,r,tot;if(!twistOf(gi))return [-b/2,b/2]
 function cleanLoop(p){var o=[],i,q,t=1e-7;for(i=0;i<p.length;i++){q=p[i];if(o.length&&Math.abs(q[0]-o[o.length-1][0])<t&&Math.abs(q[1]-o[o.length-1][1])<t)continue;o.push(q);}
  while(o.length>2&&Math.abs(o[0][0]-o[o.length-1][0])<t&&Math.abs(o[0][1]-o[o.length-1][1])<t)o.pop();return o;}
 function sArea(p){var A=0,i,n=p.length;for(i=0;i<n;i++)A+=p[i][0]*p[(i+1)%n][1]-p[(i+1)%n][0]*p[i][1];return A/2;}
-function solidMesh(gi){var b=gi?S.G2.b:S.G1.b,loops=gearLoops(gi),tw=twistOf(gi),Z=zLevels(gi,b),V=[],F=[],ids=[];
- loops.forEach(function(Lp,li){var p=cleanLoop(Lp.p),want=li===0?1:-1,twl=!!(Lp.tw&&tw),lv,idx=[],n,k,i,a0,b0,a1,b1;
+/* profil eğrileri: eksen merkezli daire yayları (aynı yarıçaplı ardışık köşeler: delik, taban/baş dairesi; k:'c')
+   ve aradaki yanak/diş dibi eğrileri (k:'s', B-spline). Kırılma: yay↔eğri geçişi ve 20°'den keskin köşe. Tam daire iki yarıma bölünür. */
+function curveRuns(p){var n=p.length,r=p.map(function(q){return Math.hypot(q[0],q[1]);}),c=[],d=[],brk=[],i,j,k0=-1,nb=0,s,v,m,runs=[],all=true,h,a,b,cs,C20=Math.cos(20*D2R);
+ for(i=0;i<n;i++){c[i]=r[i]>1e-6&&Math.abs(r[i]-r[(i+1)%n])<=1e-6*Math.max(1,r[i]);if(!c[i])all=false;
+  d[i]=[p[(i+1)%n][0]-p[i][0],p[(i+1)%n][1]-p[i][1]];}
+ if(all){h=n>>1;return n>=4?[{s:0,e:h,m:h,r:r[0],k:'c'},{s:h,e:0,m:n-h,r:r[0],k:'c'}]:[];}
+ for(i=0;i<n;i++){j=(i-1+n)%n;if(c[i]!==c[j])brk[i]=1;
+  else if(!c[i]){a=d[j];b=d[i];cs=(a[0]*b[0]+a[1]*b[1])/((Math.hypot(a[0],a[1])*Math.hypot(b[0],b[1]))||1);if(cs<C20)brk[i]=1;}
+  if(brk[i]){nb++;if(k0<0)k0=i;}}
+ if(k0<0){k0=0;brk[0]=1;nb=1;}if(nb<2)brk[(k0+(n>>1))%n]=1;
+ s=k0;for(i=1;i<=n;i++){v=(k0+i)%n;if(brk[v]){m=(v-s+n)%n;if(c[s]||m>=2)runs.push({s:s,e:v,m:m,r:r[s],k:c[s]?'c':'s'});s=v;}}
+ return runs;}
+function solidMesh(gi){var b=gi?S.G2.b:S.G1.b,loops=gearLoops(gi),tw=twistOf(gi),Z=zLevels(gi,b),V=[],F=[],ids=[],A=[];
+ loops.forEach(function(Lp,li){var p=cleanLoop(Lp.p),want=li===0?1:-1,twl=!!(Lp.tw&&tw),lv,idx=[],n,k,i,a0,b0,a1,b1,cov={},runs;
   if((sArea(p)>0?1:-1)!==want)p=p.slice().reverse();
   lv=twl?Z:[Z[0],Z[Z.length-1]];
   lv.forEach(function(z){var a=twl?tw(z):0,c=Math.cos(a),s_=Math.sin(a),row=[];p.forEach(function(q){row.push(V.length);V.push([q[0]*c-q[1]*s_,q[0]*s_+q[1]*c,z]);});idx.push(row);});
   ids.push(idx);n=p.length;
+  if(!twl&&!(gi===1&&S.typ==='rack')){runs=curveRuns(p);runs.forEach(function(ru){for(var j=0;j<ru.m;j++)cov[(ru.s+j)%n]=1;});
+   if(runs.length)A.push({r0:idx[0],r1:idx[idx.length-1],runs:runs});}
   for(k=0;k<idx.length-1;k++)for(i=0;i<n;i++){a0=idx[k][i];b0=idx[k][(i+1)%n];a1=idx[k+1][i];b1=idx[k+1][(i+1)%n];
-   if(twl){F.push([[a0,b0,b1]]);F.push([[a0,b1,a1]]);}else F.push([[a0,b0,b1,a1]]);}});
+   if(twl){F.push([[a0,b0,b1]]);F.push([[a0,b1,a1]]);}else{var fq=[[a0,b0,b1,a1]];if(cov[i])fq.cyl=1;F.push(fq);}}});
  F.push(ids.map(function(idx){return idx[idx.length-1].slice();}));
  F.push(ids.map(function(idx){return idx[0].slice().reverse();}));
- return {V:V,F:F};}
+ return {V:V,F:F,A:A,C:[0,0]};}
 /* tek dişli: kendi ekseninde; çift: şu anki konumda */
 function meshWorld(gi,pair){var M=solidMesh(gi),c,s_,a,X;if(!pair)return M;
- if(gi===0){c=Math.cos(phi);s_=Math.sin(phi);return {V:M.V.map(function(v){return [v[0]*c-v[1]*s_,v[0]*s_+v[1]*c,v[2]];}),F:M.F};}
- if(S.typ==='rack'){X=S.cx2+rackX(phi);return {V:M.V.map(function(v){return [v[0]+X,v[1]+S.cy2,v[2]];}),F:M.F};}
- a=ang2(phi);c=Math.cos(a);s_=Math.sin(a);return {V:M.V.map(function(v){return [v[0]*c-v[1]*s_+S.cx2,v[0]*s_+v[1]*c+S.cy2,v[2]];}),F:M.F};}
+ if(gi===0){c=Math.cos(phi);s_=Math.sin(phi);return {V:M.V.map(function(v){return [v[0]*c-v[1]*s_,v[0]*s_+v[1]*c,v[2]];}),F:M.F,A:M.A,C:[0,0]};}
+ if(S.typ==='rack'){X=S.cx2+rackX(phi);return {V:M.V.map(function(v){return [v[0]+X,v[1]+S.cy2,v[2]];}),F:M.F,A:M.A,C:[X,S.cy2]};}
+ a=ang2(phi);c=Math.cos(a);s_=Math.sin(a);return {V:M.V.map(function(v){return [v[0]*c-v[1]*s_+S.cx2,v[0]*s_+v[1]*c+S.cy2,v[2]];}),F:M.F,A:M.A,C:[S.cx2,S.cy2]};}
 function newell(V,L){var x=0,y=0,z=0,i,a,b,n=L.length,l;for(i=0;i<n;i++){a=V[L[i]];b=V[L[(i+1)%n]];x+=(a[1]-b[1])*(a[2]+b[2]);y+=(a[2]-b[2])*(a[0]+b[0]);z+=(a[0]-b[0])*(a[1]+b[1]);}
  l=Math.hypot(x,y,z)||1;return [x/l,y/l,z/l];}
 /* üçgenleme (3B ve STL): kapaklar delikli çokgen, THREE.ShapeUtils ile */
@@ -996,18 +1010,53 @@ function stepOf(bodies,name){var L=[],id=0,E=function(t){id++;L.push('#'+id+'='+
   um=E("UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-05),"+u1+",'distance_accuracy_value','confusion accuracy')"),
   gc=E("(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT(("+um+"))GLOBAL_UNIT_ASSIGNED_CONTEXT(("+u1+","+u2+","+u3+"))REPRESENTATION_CONTEXT('Context #1','3D Context with UNIT and UNCERTAINTY'))"),
   ax0=E("AXIS2_PLACEMENT_3D('',"+E("CARTESIAN_POINT('',(0.,0.,0.))")+","+E("DIRECTION('',(0.,0.,1.))")+","+E("DIRECTION('',(1.,0.,0.))")+")");
- bodies.forEach(function(Bd){var V=Bd.M.V,vp=[],em={},faces=[];
-  V.forEach(function(v){var cp=E("CARTESIAN_POINT('',("+n6(v[0])+","+n6(v[1])+","+n6(v[2])+"))");vp.push({cp:cp,vx:E("VERTEX_POINT(''," +cp+")")});});
+ var DZ=E("DIRECTION('',(0.,0.,1.))"),DX=E("DIRECTION('',(1.,0.,0.))");
+ bodies.forEach(function(Bd){var V=Bd.M.V,C=Bd.M.C||[0,0],cps=[],vxs=[],em={},ae={},ak={},inner={},faces=[];
+  function CP(i){if(!cps[i]){var v=V[i];cps[i]=E("CARTESIAN_POINT('',("+n6(v[0])+","+n6(v[1])+","+n6(v[2])+"))");}return cps[i];}
+  function VX(i){if(!vxs[i])vxs[i]=E("VERTEX_POINT(''," +CP(i)+")");return vxs[i];}
+  function OE(r,same){return E("ORIENTED_EDGE('',*,*,"+r+","+(same?".T.":".F.")+")");}
   function edge(a,b){var key=a<b?a+'_'+b:b+'_'+a,ed=em[key],A,Bv,dx,dy,dz,l,dr,vc,lnr,ec;if(ed)return {r:ed.r,same:ed.a===a};
    A=V[a];Bv=V[b];dx=Bv[0]-A[0];dy=Bv[1]-A[1];dz=Bv[2]-A[2];l=Math.hypot(dx,dy,dz);
-   dr=E("DIRECTION('',("+n9(dx/l)+","+n9(dy/l)+","+n9(dz/l)+"))");vc=E("VECTOR(''," +dr+","+n6(l)+")");lnr=E("LINE(''," +vp[a].cp+","+vc+")");
-   ec=E("EDGE_CURVE(''," +vp[a].vx+","+vp[b].vx+","+lnr+",.T.)");em[key]={r:ec,a:a};return {r:ec,same:true};}
-  Bd.M.F.forEach(function(fc){var bounds=[],nr,p0,p1,rx,dt,rl;
-   fc.forEach(function(lp,li){var oes=lp.map(function(a,k){var e=edge(a,lp[(k+1)%lp.length]);return E("ORIENTED_EDGE('',*,*,"+e.r+","+(e.same?".T.":".F.")+")");});
-    bounds.push(E((li?"FACE_BOUND":"FACE_OUTER_BOUND")+"(''," +E("EDGE_LOOP('',("+oes.join(",")+"))")+",.T.)"));});
+   dr=E("DIRECTION('',("+n9(dx/l)+","+n9(dy/l)+","+n9(dz/l)+"))");vc=E("VECTOR(''," +dr+","+n6(l)+")");lnr=E("LINE(''," +CP(a)+","+vc+")");
+   ec=E("EDGE_CURVE(''," +VX(a)+","+VX(b)+","+lnr+",.T.)");em[key]={r:ec,a:a};return {r:ec,same:true};}
+  function axAt(z){return E("AXIS2_PLACEMENT_3D('',"+E("CARTESIAN_POINT('',("+n6(C[0])+","+n6(C[1])+","+n6(z)+"))")+","+DZ+","+DX+")");}
+  /* yay kenarı: row[s] -> row[e], ara köşeler atlanır; yön ilk parçadan (saat yönü tersi = .T.) */
+  /* yanak eğrisi: köşelerden geçen kübik B-spline (Catmull-Rom teğetli parçalı Bézier, C1) */
+  function bspl(pts){var m=pts.length-1,T=[],cp=[],kn=[],mu=[],i,a,b,f,P,Q,pt=function(x){return E("CARTESIAN_POINT('',("+n6(x[0])+","+n6(x[1])+","+n6(x[2])+"))");};
+   for(i=0;i<=m;i++){a=pts[Math.max(0,i-1)];b=pts[Math.min(m,i+1)];f=(i===0||i===m)?1:0.5;T.push([(b[0]-a[0])*f/3,(b[1]-a[1])*f/3,(b[2]-a[2])*f/3]);}
+   for(i=0;i<m;i++){P=pts[i];Q=pts[i+1];if(!i)cp.push(P);cp.push([P[0]+T[i][0],P[1]+T[i][1],P[2]+T[i][2]],[Q[0]-T[i+1][0],Q[1]-T[i+1][1],Q[2]-T[i+1][2]],Q);}
+   for(i=0;i<=m;i++){kn.push(i+'.');mu.push(i===0||i===m?4:3);}
+   return E("B_SPLINE_CURVE_WITH_KNOTS('',3,("+cp.map(pt).join(",")+"),.UNSPECIFIED.,.F.,.F.,("+mu.join(",")+"),("+kn.join(",")+"),.UNSPECIFIED.)");}
+  function arcEdge(row,ru){var n=row.length,a=row[ru.s],b=row[ru.e],key=a+'_'+b,P,Q,ccw,j,pts,cv;if(ae[key])return ae[key].e;
+   P=V[a];
+   if(ru.k==='s'){pts=[];for(j=0;j<=ru.m;j++)pts.push(V[row[(ru.s+j)%n]]);cv=bspl(pts);
+    ae[key]={c:cv,e:E("EDGE_CURVE(''," +VX(a)+","+VX(b)+","+cv+",.T.)")};return ae[key].e;}
+   Q=V[row[(ru.s+1)%n]];ccw=((P[0]-C[0])*(Q[1]-C[1])-(P[1]-C[1])*(Q[0]-C[0]))>0;cv=E("CIRCLE(''," +axAt(P[2])+","+n6(ru.r)+")");
+   ae[key]={c:cv,e:E("EDGE_CURVE(''," +VX(a)+","+VX(b)+","+cv+","+(ccw?".T.":".F.")+")")};return ae[key].e;}
+  (Bd.M.A||[]).forEach(function(lp){var n=lp.r0.length;lp.runs.forEach(function(ru){var j;
+   [lp.r0,lp.r1].forEach(function(row){
+    ak[row[ru.s]+'>'+row[(ru.s+1)%n]]={row:row,ru:ru,fw:true};
+    ak[row[ru.e]+'>'+row[(ru.e-1+n)%n]]={row:row,ru:ru,fw:false};
+    for(j=1;j<ru.m;j++)inner[row[(ru.s+j)%n]]=1;});});});
+  function loopOes(lp){var n=lp.length,k0=0,k,st=0,a,nx,d,e,o=[];while(k0<n&&inner[lp[k0]])k0++;if(k0===n)k0=0;k=k0;
+   while(st<n){a=lp[k%n];nx=lp[(k+1)%n];d=ak[a+'>'+nx];
+    if(d){o.push(OE(arcEdge(d.row,d.ru),d.fw));k+=d.ru.m;st+=d.ru.m;}else{e=edge(a,nx);o.push(OE(e.r,e.same));k++;st++;}}
+   return o;}
+  Bd.M.F.forEach(function(fc){var bounds=[],nr,p0,p1,rx,dt,rl;if(fc.cyl)return;
+   fc.forEach(function(lp,li){bounds.push(E((li?"FACE_BOUND":"FACE_OUTER_BOUND")+"(''," +E("EDGE_LOOP('',("+loopOes(lp).join(",")+"))")+",.T.)"));});
    nr=newell(V,fc[0]);p0=V[fc[0][0]];p1=V[fc[0][1]];rx=[p1[0]-p0[0],p1[1]-p0[1],p1[2]-p0[2]];dt=rx[0]*nr[0]+rx[1]*nr[1]+rx[2]*nr[2];rx=[rx[0]-dt*nr[0],rx[1]-dt*nr[1],rx[2]-dt*nr[2]];rl=Math.hypot(rx[0],rx[1],rx[2])||1;
-   var ax=E("AXIS2_PLACEMENT_3D(''," +vp[fc[0][0]].cp+","+E("DIRECTION('',("+n9(nr[0])+","+n9(nr[1])+","+n9(nr[2])+"))")+","+E("DIRECTION('',("+n9(rx[0]/rl)+","+n9(rx[1]/rl)+","+n9(rx[2]/rl)+"))")+")");
+   var ax=E("AXIS2_PLACEMENT_3D(''," +CP(fc[0][0])+","+E("DIRECTION('',("+n9(nr[0])+","+n9(nr[1])+","+n9(nr[2])+"))")+","+E("DIRECTION('',("+n9(rx[0]/rl)+","+n9(rx[1]/rl)+","+n9(rx[2]/rl)+"))")+")");
    faces.push(E("ADVANCED_FACE('',("+bounds.join(",")+"),"+E("PLANE(''," +ax+")")+",.T.)"));});
+  /* silindirik yan yüzler: alt yay, dikey çizgi, üst yay (ters), dikey çizgi */
+  (Bd.M.A||[]).forEach(function(lp){var r0=lp.r0,r1=lp.r1,n=r0.length;lp.runs.forEach(function(ru){
+   var s=ru.s,e=ru.e,s1=(s+1)%n,l2=edge(r0[e],r1[e]),l4=edge(r1[s],r0[s]),
+    nq=newell(V,[r0[s],r0[s1],r1[s1],r1[s]]),mx=(V[r0[s]][0]+V[r0[s1]][0])/2-C[0],my=(V[r0[s]][1]+V[r0[s1]][1])/2-C[1],
+    oes=[OE(arcEdge(r0,ru),true),OE(l2.r,l2.same),OE(arcEdge(r1,ru),false),OE(l4.r,l4.same)];
+   var sf,sn;
+   if(ru.k==='s'){var tx=V[r0[s1]][0]-V[r0[s]][0],ty=V[r0[s1]][1]-V[r0[s]][1];
+    sf=E("SURFACE_OF_LINEAR_EXTRUSION(''," +ae[r0[s]+'_'+r0[e]].c+","+E("VECTOR(''," +DZ+","+n6(V[r1[s]][2]-V[r0[s]][2])+")")+")");sn=nq[0]*ty-nq[1]*tx>0;}
+   else{sf=E("CYLINDRICAL_SURFACE(''," +axAt(V[r0[s]][2])+","+n6(ru.r)+")");sn=nq[0]*mx+nq[1]*my>0;}
+   faces.push(E("ADVANCED_FACE('',("+E("FACE_OUTER_BOUND(''," +E("EDGE_LOOP('',("+oes.join(",")+"))")+",.T.)")+"),"+sf+","+(sn?".T.":".F.")+")"));});});
   nf+=faces.length;breps.push(E("MANIFOLD_SOLID_BREP('"+Bd.n+"',"+E("CLOSED_SHELL('',("+faces.join(",")+"))")+")"));});
  var sr=E("ADVANCED_BREP_SHAPE_REPRESENTATION('"+name+"',("+[ax0].concat(breps).join(",")+"),"+gc+")");E("SHAPE_DEFINITION_REPRESENTATION("+ps+","+sr+")");
  return {text:"ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('GEAR.EO gear model'),'2;1');\nFILE_NAME('"+name+".stp','"+d+"',('GEAR.EO'),('GEAR.EO'),'GEAR.EO','GEAR.EO','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n"+L.join("\n")+"\nENDSEC;\nEND-ISO-10303-21;\n",faces:nf};}
@@ -1064,9 +1113,16 @@ L('scdone','Creo\'da açıldı: {0}','Opened in Creo: {0}');L('scstl','Creo\'ya 
 L('scerr','Creo hatası: {0}','Creo error: {0}');
 
 
-var IN_CREO=(typeof CreoJS!=='undefined'&&CreoJS.isAvailable&&CreoJS.isAvailable());
+/* Creo panel sekmesi simgesi: sayfanın favicon'u 16 px PNG olarak */
+async function creoPaneIcon(){try{var ln=document.querySelector('link[rel="icon"]');if(!ln)return;
+ var im=new Image();im.src=ln.href;await im.decode();var c=document.createElement('canvas');c.width=c.height=16;
+ var x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(im,0,0,16,16);
+ var bl=await new Promise(function(r){c.toBlob(r,'image/png');}),sv=await CreoJS.gearEoServer();if(!sv||!sv.ok)return;
+ var up=await fetch('http://127.0.0.1:'+sv.port+'/gear_eo?name=gear_eo16.png',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:bl}),uj=await up.json();
+ if(uj&&uj.ok){var r=await CreoJS.gearEoIcon(uj.path);if(r&&!r.ok)$('smsg').textContent='Creo panel simgesi: '+r.err;}}
+ catch(e){$('smsg').textContent='Creo panel simgesi: '+((e&&e.message)||e);}}var IN_CREO=(typeof CreoJS!=='undefined'&&CreoJS.isAvailable&&CreoJS.isAvailable());
 if(IN_CREO){CreoJS.$ADD_ON_LOAD(function(){$('screo').style.display='';
- try{CreoJS.gearEoPane(location.href.split('#')[0]).then(function(r){if(r&&!r.ok)$('smsg').textContent='Creo paneli: '+r.err;});}catch(e){}});}
+ try{CreoJS.gearEoPane(location.href.split('#')[0]).then(function(r){if(r&&!r.ok)$('smsg').textContent='Creo paneli: '+r.err;else if(r&&!r.icon)creoPaneIcon();});}catch(e){}});}
 $('screo').addEventListener('click',async function(){if(!S||!IN_CREO)return;var g=$('sg').value,fm=$('sf').value,b,nm,r,ext;
  if(fm==='stl'){$('smsg').textContent=T('scstl');return;}
  ext=fm==='step'?'stp':'igs';$('smsg').textContent=T('scbusy');await sleep(30);
@@ -1248,7 +1304,7 @@ function gearEoServer() {
       if (!/^(127\.|::1$|::ffff:127\.|localhost$)/i.test(ra)) { resp.writeHead(403, 'Forbidden', hdr).end('{"ok":false,"err":"yalnızca yerel"}'); return; }
       if (method === 'OPTIONS') { resp.writeHead(204, 'No Content', hdr).end(''); return; }
       var q = gearEoVal(req.GET) || {}, name = String(q.name || '');
-      if (!/^[A-Za-z0-9_-]{1,40}\.(stp|igs)$/.test(name)) { resp.writeHead(400, 'Bad Request', hdr).end('{"ok":false,"err":"geçersiz dosya adı"}'); return; }
+      if (!/^[A-Za-z0-9_-]{1,40}\.(stp|igs|png)$/.test(name)) { resp.writeHead(400, 'Bad Request', hdr).end('{"ok":false,"err":"geçersiz dosya adı"}'); return; }
       var path = String(pfcGetCurrentSession().GetCurrentDirectory()).replace(/[\\\/]+$/, '') + '\\' + name;
       try { req.saveToFile(path); }
       catch (e) { resp.writeHead(500, 'Error', hdr).end(JSON.stringify({ ok: false, err: String(e && (e.message || e)) })); return; }
@@ -1264,7 +1320,7 @@ function gearEoServer() {
 function gearEoPane(url) {
   var done = false;
   try { done = !!getFromSession('gearEoPaneV2'); } catch (e) {}
-  if (done) return { ok: true, existed: true };
+  if (done) { var ic = false; try { ic = !!getFromSession('gearEoIconV4'); } catch (e) {} return { ok: true, existed: true, icon: ic }; }
   var s = pfcGetCurrentSession();
   try { s.NavigatorPaneBrowserAdd('gear_eo', null, url); }
   catch (e) {
@@ -1272,6 +1328,13 @@ function gearEoPane(url) {
     catch (e2) { return { ok: false, err: String((e && (e.message || e)) || e) }; }
   }
   try { saveToSession('gearEoPaneV2', true); } catch (e) {}
+  return { ok: true, icon: false };
+}
+/* Panel simgesi: Creo simge adı en fazla 31 karakter, bu yüzden dosya çalışma klasörüne kısa adla yazılır ve yalnızca adı verilir */
+function gearEoIcon(path) {
+  try { var ip = String(path); if (ip.length > 31) ip = ip.replace(/^.*[\\\/]/, ''); pfcGetCurrentSession().NavigatorPaneBrowserIconSet('gear_eo', ip); }
+  catch (e) { return { ok: false, err: String((e && (e.message || e)) || e) }; }
+  try { saveToSession('gearEoIconV4', true); } catch (e) {}
   return { ok: true };
 }function gearEoImport(path, fmt, baseName) {
   try {
