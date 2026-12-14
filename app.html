@@ -134,7 +134,14 @@ footer{display:flex;flex-direction:column;align-items:center;gap:7px;padding:22p
 p>.st,#tbh>.st{display:grid}p>.st>span,#tbh>.st>span{white-space:normal}
 button .st{justify-items:center}
 </style>
-<script>/* Creo.JS köprüsü yalnızca Creo'nun gömülü tarayıcısında yüklenir */
+<meta name="gear-eo-build" content="20261214-3">
+<script>/* Creo'nun gömülü tarayıcısı sayfayı önbellekten açabilir: yayındaki sürüm farklıysa bir kez yenile */
+(function(){if(!(window.external&&typeof window.external.ptc!=='undefined')||!/^https?:/.test(location.protocol))return;
+ var me=(document.querySelector('meta[name="gear-eo-build"]')||{}).content||'';
+ fetch(location.href.split('#')[0],{cache:'reload'}).then(function(r){return r.text();}).then(function(t){
+  var m=/name="gear-eo-build" content="([^"]+)"/.exec(t),v=m&&m[1];
+  if(!v||v===me||sessionStorage.getItem('gearEoReload')===v)return;
+  sessionStorage.setItem('gearEoReload',v);location.reload();}).catch(function(){});})();</script><script>/* Creo.JS köprüsü yalnızca Creo'nun gömülü tarayıcısında yüklenir */
 if(window.external&&typeof window.external.ptc!=='undefined')document.write('<script src="creojs.js"><\/script>');</script>
 </head>
 <body>
