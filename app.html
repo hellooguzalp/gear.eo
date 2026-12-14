@@ -1065,7 +1065,8 @@ L('scerr','Creo hatası: {0}','Creo error: {0}');
 
 
 var IN_CREO=(typeof CreoJS!=='undefined'&&CreoJS.isAvailable&&CreoJS.isAvailable());
-if(IN_CREO){CreoJS.$ADD_ON_LOAD(function(){$('screo').style.display='';});}
+if(IN_CREO){CreoJS.$ADD_ON_LOAD(function(){$('screo').style.display='';
+ try{CreoJS.gearEoPane(location.href.split('#')[0]).then(function(r){if(r&&!r.ok)$('smsg').textContent='Creo paneli: '+r.err;});}catch(e){}});}
 $('screo').addEventListener('click',async function(){if(!S||!IN_CREO)return;var g=$('sg').value,fm=$('sf').value,b,nm,r,ext;
  if(fm==='stl'){$('smsg').textContent=T('scstl');return;}
  ext=fm==='step'?'stp':'igs';$('smsg').textContent=T('scbusy');await sleep(30);
@@ -1258,7 +1259,21 @@ function gearEoServer() {
     return { ok: false, err: String((e && (e.message || e.toString())) || e) };
   }
 }
-function gearEoImport(path, fmt, baseName) {
+/* Sol navigator panelinde kalıcı "gear.eo" sekmesi (oturum başına bir kez eklenir).
+   Panel adında nokta kullanılmaz: Creo arayüz bileşen yolunda nokta ayırıcıdır. */
+function gearEoPane(url) {
+  var done = false;
+  try { done = !!getFromSession('gearEoPaneV2'); } catch (e) {}
+  if (done) return { ok: true, existed: true };
+  var s = pfcGetCurrentSession();
+  try { s.NavigatorPaneBrowserAdd('gear_eo', null, url); }
+  catch (e) {
+    try { s.NavigatorPaneBrowserURLSet('gear_eo', url); }
+    catch (e2) { return { ok: false, err: String((e && (e.message || e)) || e) }; }
+  }
+  try { saveToSession('gearEoPaneV2', true); } catch (e) {}
+  return { ok: true };
+}function gearEoImport(path, fmt, baseName) {
   try {
     var s = pfcGetCurrentSession();
     var t = fmt === 'iges' ? pfcNewModelImportType.IMPORT_NEW_IGES : pfcNewModelImportType.IMPORT_NEW_STEP;
