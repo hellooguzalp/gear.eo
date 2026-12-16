@@ -134,7 +134,7 @@ footer{display:flex;flex-direction:column;align-items:center;gap:7px;padding:22p
 p>.st,#tbh>.st{display:grid}p>.st>span,#tbh>.st>span{white-space:normal}
 button .st{justify-items:center}
 </style>
-<meta name="gear-eo-build" content="20261216-2">
+<meta name="gear-eo-build" content="20261216-4">
 <script>/* Creo'nun gömülü tarayıcısı sayfayı önbellekten açabilir: yayındaki sürüm farklıysa bir kez yenile */
 (function(){if(!(window.external&&typeof window.external.ptc!=='undefined')||!/^https?:/.test(location.protocol))return;
  var me=(document.querySelector('meta[name="gear-eo-build"]')||{}).content||'';
@@ -1228,6 +1228,7 @@ $('screo').addEventListener('click',async function(){if(!S||!IN_CREO)return;var 
    if(!st.ok)throw new Error('Creo.JS aktarım: '+st.err+' | tarayıcı: '+ef.join(' ; '));
    fp=st.path;}
   var res=await CreoJS.gearEoImport(fp,fm,nm);
+  if(res&&res.ok)[300,1000,2500].forEach(function(t){setTimeout(function(){try{CreoJS.gearEoRepaint();}catch(x){}},t);});
   $('smsg').textContent=res&&res.ok?T('scdone',res.name):T('scerr',(res&&res.err)||'?');}
  catch(e){$('smsg').textContent=T('scerr',(e&&e.message)||e);}});
 
@@ -1387,6 +1388,25 @@ applyCols();applyBG();layInit();applyStatic();render();
       gelen ve .stp/.igs uzantılı istekleri kabul eder.
    2) gearEoImport: kaydedilen dosyayı yeni bir parça olarak içe aktarır ve pencerede açar. */
 function gearEoVal(v) { return typeof v === 'function' ? v() : v; }
+/* Yeni pencere bazı sistemlerde fare hareket edene kadar siyah kalıyor: görünümü sığdırıp yeniden çizdir */
+function gearEoRepaint() {
+  try {
+    var s = pfcGetCurrentSession(), w = null;
+    try { w = s.CurrentWindow; } catch (e) {}
+    if (!w) try { w = s.GetCurrentWindow(); } catch (e) {}
+    if (w) {
+      try { w.Refresh(); } catch (e) {}
+      try { w.Repaint(); } catch (e) {}
+    }
+    try { s.FlushCurrentWindow(); } catch (e) {}
+    return { ok: !!w };
+  } catch (e) { return { ok: false }; }
+}
+/* Creo.JS veri klasöründe (getCreojsAppDataFolder) dosyanın tam yolu; klasör yoksa saveToAppData oluşturur */
+function gearEoDataPath(name) {
+  try { saveToAppData('gear_eo_dir.txt', 'gear.eo'); } catch (e) {}
+  return String(getCreojsAppDataFolder()).replace(/[\\\/]+$/, '') + '\\' + name;
+}
 function gearEoErr(e) { return String((e && (e.message || e.toString())) || e); }
 /* Tarayıcının yerel sunucuya erişemediği durum için: metin parça parça Creo.JS oturum belleğine alınır */
 function gearEoChunk(name, first, part) {
@@ -1411,8 +1431,7 @@ function gearEoStage(name) {
       if (!/^(127\.|::1$|::ffff:127\.|localhost$)/i.test(ra) || !d) { resp.writeHead(404, 'Not Found', { 'Content-Type': 'text/plain' }).end(''); return; }
       resp.writeHead(200, 'OK', { 'Content-Type': 'application/octet-stream' }).end(String(d));
     });
-    try { saveToAppData('gear_eo_dir.txt', 'gear.eo'); } catch (e) {}
-    var dir = String(getCreojsAppDataFolder()).replace(/[\\\/]+$/, ''), path = dir + '\\' + name, port = getWebServerPort();
+    var path = gearEoDataPath(name), port = getWebServerPort();
     var hosts = ['127.0.0.1', 'localhost'];
     saveToSession('gearEoDl_' + name, JSON.stringify({ done: false }));
     var tryHost = function (i) {
@@ -1457,10 +1476,8 @@ function gearEoServer() {
          Panel simgesi Creo'nun bulabilmesi için çalışma klasörüne yazılır. */
       var path = '', errs = [];
       if (!/\.png$/.test(name)) {
-        /* belge, dosyanın Creo.JS veri klasörüne mi yoksa doğrudan AppData\Local'e mi yazıldığını net söylemiyor: ikisi de aday olarak döner */
-        try { req.saveToAppDataFile(name);
-              path = [String(getCreojsAppDataFolder()).replace(/[\\\/]+$/, '') + '\\' + name,
-                      String(getLocalAppDataFolder()).replace(/[\\\/]+$/, '') + '\\' + name].join('|'); }
+        /* Creo.JS veri klasörüne (getCreojsAppDataFolder) tam yolla, ham olarak yazılır; klasör saveToAppData ile oluşturulur */
+        try { var ap = gearEoDataPath(name); req.saveToFile(ap); path = ap; }
         catch (e) { errs.push('AppData: ' + String(e && (e.message || e))); path = ''; }
       }
       if (!path) {
@@ -1517,6 +1534,7 @@ function gearEoIcon(path) {
     var w = s.CreateModelWindow(m);
     m.Display();
     w.Activate();
+    gearEoRepaint();
     return { ok: true, name: m.FileName, path: path };
   } catch (e) {
     return { ok: false, err: String((e && (e.message || e.toString())) || e) };
