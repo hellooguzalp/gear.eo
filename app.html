@@ -134,7 +134,7 @@ footer{display:flex;flex-direction:column;align-items:center;gap:7px;padding:22p
 p>.st,#tbh>.st{display:grid}p>.st>span,#tbh>.st>span{white-space:normal}
 button .st{justify-items:center}
 </style>
-<meta name="gear-eo-build" content="20261215-1">
+<meta name="gear-eo-build" content="20261216-1">
 <script>/* Creo'nun gömülü tarayıcısı sayfayı önbellekten açabilir: yayındaki sürüm farklıysa bir kez yenile */
 (function(){if(!(window.external&&typeof window.external.ptc!=='undefined')||!/^https?:/.test(location.protocol))return;
  var me=(document.querySelector('meta[name="gear-eo-build"]')||{}).content||'';
@@ -1149,15 +1149,13 @@ $('screo').addEventListener('click',async function(){if(!S||!IN_CREO)return;var 
  try{if(g==='p'){b=[{M:meshWorld(0,true),n:solidName(0)},{M:meshWorld(1,true),n:solidName(1)}];nm='gear_pair_'+S.typ;}
   else{var gi=g==='2'?1:0;b=[{M:meshWorld(gi,false),n:solidName(gi)}];nm=solidName(gi);}
   r=fm==='step'?stepOf(b,nm):igesOf(b,nm);
-  /* 1. yol: metni doğrudan Creo.JS'e ver, kullanıcının AppData klasörüne yazılsın (yerel ağ isteği ve çalışma klasörü yazma izni gerekmez) */
-  var fp=null,e1='';
-  try{var ds=await CreoJS.gearEoSave(nm+'.'+ext,r.text);if(ds&&ds.ok)fp=ds.path;else e1=(ds&&ds.err)||'?';}catch(x){e1=(x&&x.message)||String(x);}
-  /* 2. yol (yedek): Creo.JS yerel web sunucusu üzerinden çalışma klasörüne */
-  if(!fp){try{var sv=await CreoJS.gearEoServer();if(!sv||!sv.ok)throw new Error((sv&&sv.err)||'server');
-   var up=await fetch('http://127.0.0.1:'+sv.port+'/gear_eo?name='+encodeURIComponent(nm+'.'+ext),{method:'POST',headers:{'Content-Type':'text/plain'},body:r.text});
-   var uj=await up.json();if(!uj||!uj.ok)throw new Error((uj&&uj.err)||('HTTP '+up.status));fp=uj.path;}
-   catch(x){throw new Error('AppData: '+e1+' | sunucu: '+((x&&x.message)||x));}}
-  var res=await CreoJS.gearEoImport(fp,fm,nm);
+  /* Dosya Creo.JS yerel sunucusuna gönderilir; sunucu gövdeyi ham olarak kullanıcının AppData klasörüne yazar
+     (çalışma klasörüne yazma izni gerekmez). AppData yazılamazsa çalışma klasörü denenir. */
+  var sv=await CreoJS.gearEoServer();if(!sv||!sv.ok)throw new Error((sv&&sv.err)||'server');
+  var up;try{up=await fetch('http://127.0.0.1:'+sv.port+'/gear_eo?name='+encodeURIComponent(nm+'.'+ext),{method:'POST',headers:{'Content-Type':'text/plain'},body:r.text});}
+  catch(x){throw new Error('Creo.JS sunucusuna (127.0.0.1:'+sv.port+') ulaşılamadı: '+((x&&x.message)||x));}
+  var uj=await up.json();if(!uj||!uj.ok)throw new Error((uj&&uj.err)||('HTTP '+up.status));
+  var res=await CreoJS.gearEoImport(uj.path,fm,nm);
   $('smsg').textContent=res&&res.ok?T('scdone',res.name):T('scerr',(res&&res.err)||'?');}
  catch(e){$('smsg').textContent=T('scerr',(e&&e.message)||e);}});
 
@@ -1317,18 +1315,6 @@ applyCols();applyBG();layInit();applyStatic();render();
       gelen ve .stp/.igs uzantılı istekleri kabul eder.
    2) gearEoImport: kaydedilen dosyayı yeni bir parça olarak içe aktarır ve pencerede açar. */
 function gearEoVal(v) { return typeof v === 'function' ? v() : v; }
-/* STEP/IGES metnini kullanıcının AppData\...\CreoJS\data\gear_eo klasörüne yazar; her bilgisayarda yazılabilir */
-function gearEoSave(name, text) {
-  try {
-    name = String(name);
-    if (!/^[A-Za-z0-9_-]{1,40}\.(stp|igs)$/.test(name)) return { ok: false, err: 'geçersiz dosya adı' };
-    saveToAppData('gear_eo/' + name, String(text));
-    var dir = String(getCreojsAppDataFolder()).replace(/[\\\/]+$/, '');
-    return { ok: true, path: dir + '\\gear_eo\\' + name };
-  } catch (e) {
-    return { ok: false, err: String((e && (e.message || e.toString())) || e) };
-  }
-}
 function gearEoServer() {
   try {
     if (!isWebServerStarted()) startWebServer(0);
@@ -1336,15 +1322,29 @@ function gearEoServer() {
     try { removeServerHandler('/gear_eo'); } catch (e) {}
     addServerHandler('/gear_eo', function (req, resp) {
       var hdr = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS',
-                  'Access-Control-Allow-Headers': 'Content-Type', 'Content-Type': 'application/json' };
+                  'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Private-Network': 'true',
+                  'Content-Type': 'application/json' };
       var ra = String(gearEoVal(req.remoteAddress) || ''), method = String(gearEoVal(req.method) || '').toUpperCase();
       if (!/^(127\.|::1$|::ffff:127\.|localhost$)/i.test(ra)) { resp.writeHead(403, 'Forbidden', hdr).end('{"ok":false,"err":"yalnızca yerel"}'); return; }
       if (method === 'OPTIONS') { resp.writeHead(204, 'No Content', hdr).end(''); return; }
       var q = gearEoVal(req.GET) || {}, name = String(q.name || '');
       if (!/^[A-Za-z0-9_-]{1,40}\.(stp|igs|png)$/.test(name)) { resp.writeHead(400, 'Bad Request', hdr).end('{"ok":false,"err":"geçersiz dosya adı"}'); return; }
-      var path = String(pfcGetCurrentSession().GetCurrentDirectory()).replace(/[\\\/]+$/, '') + '\\' + name;
-      try { req.saveToFile(path); }
-      catch (e) { resp.writeHead(500, 'Error', hdr).end(JSON.stringify({ ok: false, err: String(e && (e.message || e)) })); return; }
+      /* Önce AppData (her kullanıcıda yazılabilir, gövde ham yazılır), olmazsa Creo çalışma klasörü.
+         Panel simgesi Creo'nun bulabilmesi için çalışma klasörüne yazılır. */
+      var path = '', errs = [];
+      if (!/\.png$/.test(name)) {
+        /* belge, dosyanın Creo.JS veri klasörüne mi yoksa doğrudan AppData\Local'e mi yazıldığını net söylemiyor: ikisi de aday olarak döner */
+        try { req.saveToAppDataFile(name);
+              path = [String(getCreojsAppDataFolder()).replace(/[\\\/]+$/, '') + '\\' + name,
+                      String(getLocalAppDataFolder()).replace(/[\\\/]+$/, '') + '\\' + name].join('|'); }
+        catch (e) { errs.push('AppData: ' + String(e && (e.message || e))); path = ''; }
+      }
+      if (!path) {
+        var wp = String(pfcGetCurrentSession().GetCurrentDirectory()).replace(/[\\\/]+$/, '') + '\\' + name;
+        try { req.saveToFile(wp); path = wp; }
+        catch (e) { errs.push('çalışma klasörü: ' + String(e && (e.message || e))); }
+      }
+      if (!path) { resp.writeHead(500, 'Error', hdr).end(JSON.stringify({ ok: false, err: errs.join(' | ') })); return; }
       resp.writeHead(200, 'OK', hdr).end(JSON.stringify({ ok: true, path: path }));
     });
     return { ok: true, port: getWebServerPort() };
@@ -1384,7 +1384,12 @@ function gearEoIcon(path) {
       if (!ex) break;
       k++; name = base + '_' + k;
     }
-    var m = s.ImportNewModel(path, t, pfcModelType.MDL_PART, name, null);
+    var cands = String(path).split('|'), m = null, errs = [];
+    for (var i = 0; i < cands.length && !m; i++) {
+      try { m = s.ImportNewModel(cands[i], t, pfcModelType.MDL_PART, name, null); path = cands[i]; }
+      catch (e) { errs.push(cands[i] + ': ' + String((e && (e.message || e.toString())) || e)); m = null; }
+    }
+    if (!m) return { ok: false, err: errs.join(' | ') };
     var w = s.CreateModelWindow(m);
     m.Display();
     w.Activate();
