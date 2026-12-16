@@ -134,7 +134,7 @@ footer{display:flex;flex-direction:column;align-items:center;gap:7px;padding:22p
 p>.st,#tbh>.st{display:grid}p>.st>span,#tbh>.st>span{white-space:normal}
 button .st{justify-items:center}
 </style>
-<meta name="gear-eo-build" content="20261216-1">
+<meta name="gear-eo-build" content="20261216-2">
 <script>/* Creo'nun gömülü tarayıcısı sayfayı önbellekten açabilir: yayındaki sürüm farklıysa bir kez yenile */
 (function(){if(!(window.external&&typeof window.external.ptc!=='undefined')||!/^https?:/.test(location.protocol))return;
  var me=(document.querySelector('meta[name="gear-eo-build"]')||{}).content||'';
@@ -1152,10 +1152,22 @@ $('screo').addEventListener('click',async function(){if(!S||!IN_CREO)return;var 
   /* Dosya Creo.JS yerel sunucusuna gönderilir; sunucu gövdeyi ham olarak kullanıcının AppData klasörüne yazar
      (çalışma klasörüne yazma izni gerekmez). AppData yazılamazsa çalışma klasörü denenir. */
   var sv=await CreoJS.gearEoServer();if(!sv||!sv.ok)throw new Error((sv&&sv.err)||'server');
-  var up;try{up=await fetch('http://127.0.0.1:'+sv.port+'/gear_eo?name='+encodeURIComponent(nm+'.'+ext),{method:'POST',headers:{'Content-Type':'text/plain'},body:r.text});}
-  catch(x){throw new Error('Creo.JS sunucusuna (127.0.0.1:'+sv.port+') ulaşılamadı: '+((x&&x.message)||x));}
-  var uj=await up.json();if(!uj||!uj.ok)throw new Error((uj&&uj.err)||('HTTP '+up.status));
-  var res=await CreoJS.gearEoImport(uj.path,fm,nm);
+  var fname=nm+'.'+ext,fp=null,ef=[];
+  /* 1. yol: tarayıcıdan yerel sunucuya POST (127.0.0.1, sonra localhost) */
+  for(var hi=0;hi<2&&!fp;hi++){var host=hi?'localhost':'127.0.0.1';
+   try{var up=await fetch('http://'+host+':'+sv.port+'/gear_eo?name='+encodeURIComponent(fname),{method:'POST',headers:{'Content-Type':'text/plain'},body:r.text});
+    var uj=await up.json();if(uj&&uj.ok)fp=uj.path;else ef.push(host+': '+((uj&&uj.err)||('HTTP '+up.status)));}
+   catch(x){ef.push(host+': '+((x&&x.message)||x));}}
+  /* 2. yol: tarayıcı yerel sunucuya erişemiyorsa (bazı Creo sürümleri/sanal makineler) metin Creo.JS'e verilir,
+     dosyayı Creo.JS kendi HTTP istemcisiyle kendi sunucusundan indirerek ham olarak yazar */
+  if(!fp){var CH=200000,tx=r.text,st;
+   for(var ci=0;ci<tx.length;ci+=CH){st=await CreoJS.gearEoChunk(fname,ci===0,tx.slice(ci,ci+CH));if(!st||!st.ok)throw new Error('Creo.JS aktarım: '+((st&&st.err)||'?'));}
+   st=await CreoJS.gearEoStage(fname);if(!st||!st.ok)throw new Error('Creo.JS aktarım: '+((st&&st.err)||'?'));
+   for(var wi=0;wi<100;wi++){await sleep(200);st=await CreoJS.gearEoStageStatus(fname);if(st&&st.done)break;}
+   if(!st||!st.done)throw new Error('Creo.JS aktarım zaman aşımı | tarayıcı: '+ef.join(' ; '));
+   if(!st.ok)throw new Error('Creo.JS aktarım: '+st.err+' | tarayıcı: '+ef.join(' ; '));
+   fp=st.path;}
+  var res=await CreoJS.gearEoImport(fp,fm,nm);
   $('smsg').textContent=res&&res.ok?T('scdone',res.name):T('scerr',(res&&res.err)||'?');}
  catch(e){$('smsg').textContent=T('scerr',(e&&e.message)||e);}});
 
@@ -1315,6 +1327,58 @@ applyCols();applyBG();layInit();applyStatic();render();
       gelen ve .stp/.igs uzantılı istekleri kabul eder.
    2) gearEoImport: kaydedilen dosyayı yeni bir parça olarak içe aktarır ve pencerede açar. */
 function gearEoVal(v) { return typeof v === 'function' ? v() : v; }
+function gearEoErr(e) { return String((e && (e.message || e.toString())) || e); }
+/* Tarayıcının yerel sunucuya erişemediği durum için: metin parça parça Creo.JS oturum belleğine alınır */
+function gearEoChunk(name, first, part) {
+  try {
+    var k = 'gearEoData_' + String(name), cur = first ? '' : (getFromSession(k) || '');
+    saveToSession(k, String(cur) + String(part));
+    return { ok: true };
+  } catch (e) { return { ok: false, err: gearEoErr(e) }; }
+}
+/* Creo.JS kendi sunucusundaki /gear_eo_get yolundan metni indirip ham dosya olarak yazar (tarayıcı kısıtlarına takılmaz).
+   İndirme eşzamansızdır; sonucu gearEoStageStatus döndürür. */
+function gearEoStage(name) {
+  try {
+    name = String(name);
+    if (!/^[A-Za-z0-9_-]{1,40}\.(stp|igs)$/.test(name)) return { ok: false, err: 'geçersiz dosya adı' };
+    if (!getFromSession('gearEoData_' + name)) return { ok: false, err: 'veri yok' };
+    if (!isWebServerStarted()) startWebServer(0);
+    try { removeServerHandler('/gear_eo_get'); } catch (e) {}
+    addServerHandler('/gear_eo_get', function (req, resp) {
+      var q = gearEoVal(req.GET) || {}, n = String(q.name || ''), ra = String(gearEoVal(req.remoteAddress) || '');
+      var d = /^[A-Za-z0-9_-]{1,40}\.(stp|igs)$/.test(n) ? getFromSession('gearEoData_' + n) : null;
+      if (!/^(127\.|::1$|::ffff:127\.|localhost$)/i.test(ra) || !d) { resp.writeHead(404, 'Not Found', { 'Content-Type': 'text/plain' }).end(''); return; }
+      resp.writeHead(200, 'OK', { 'Content-Type': 'application/octet-stream' }).end(String(d));
+    });
+    try { saveToAppData('gear_eo_dir.txt', 'gear.eo'); } catch (e) {}
+    var dir = String(getCreojsAppDataFolder()).replace(/[\\\/]+$/, ''), path = dir + '\\' + name, port = getWebServerPort();
+    var hosts = ['127.0.0.1', 'localhost'];
+    saveToSession('gearEoDl_' + name, JSON.stringify({ done: false }));
+    var tryHost = function (i) {
+      try {
+        downloadFile('http://' + hosts[i] + ':' + port + '/gear_eo_get?name=' + name, path, function (r) {
+          var code = r && (gearEoVal(r.statusCode) || gearEoVal(r.status));
+          if (code && Number(code) !== 200) {
+            if (i + 1 < hosts.length) { tryHost(i + 1); return; }
+            saveToSession('gearEoDl_' + name, JSON.stringify({ done: true, ok: false, err: 'HTTP ' + code })); return;
+          }
+          try { removeFromSession('gearEoData_' + name); } catch (e) {}
+          saveToSession('gearEoDl_' + name, JSON.stringify({ done: true, ok: true, path: path }));
+        });
+      } catch (e) {
+        if (i + 1 < hosts.length) { tryHost(i + 1); return; }
+        saveToSession('gearEoDl_' + name, JSON.stringify({ done: true, ok: false, err: gearEoErr(e) }));
+      }
+    };
+    tryHost(0);
+    return { ok: true };
+  } catch (e) { return { ok: false, err: gearEoErr(e) }; }
+}
+function gearEoStageStatus(name) {
+  try { var s = getFromSession('gearEoDl_' + String(name)); return s ? JSON.parse(String(s)) : { done: false }; }
+  catch (e) { return { done: true, ok: false, err: gearEoErr(e) }; }
+}
 function gearEoServer() {
   try {
     if (!isWebServerStarted()) startWebServer(0);
