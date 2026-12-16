@@ -1080,16 +1080,76 @@ function stepOf(bodies,name){var L=[],id=0,E=function(t){id++;L.push('#'+id+'='+
    faces.push(E("ADVANCED_FACE('',("+E("FACE_OUTER_BOUND(''," +E("EDGE_LOOP('',("+oes.join(",")+"))")+",.T.)")+"),"+sf+","+(sn?".T.":".F.")+")"));});});});  nf+=faces.length;breps.push(E("MANIFOLD_SOLID_BREP('"+Bd.n+"',"+E("CLOSED_SHELL('',("+faces.join(",")+"))")+")"));});
  var sr=E("ADVANCED_BREP_SHAPE_REPRESENTATION('"+name+"',("+[ax0].concat(breps).join(",")+"),"+gc+")");E("SHAPE_DEFINITION_REPRESENTATION("+ps+","+sr+")");
  return {text:"ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('GEAR.EO gear model'),'2;1');\nFILE_NAME('"+name+".stp','"+d+"',('GEAR.EO'),('GEAR.EO'),'GEAR.EO','GEAR.EO','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n"+L.join("\n")+"\nENDSEC;\nEND-ISO-10303-21;\n",faces:nf};}
-/* --- IGES 5.3: düzlemsel kırpılmış yüzeyler (108 + 106/142 + 144) --- */
-function igesOf(bodies,name){var ents=[],nf=0,add=function(t,fm,p,st){ents.push({t:t,f:fm,p:p,s:st});return ents.length*2-1;};
- bodies.forEach(function(Bd){var V=Bd.M.V;Bd.M.F.forEach(function(fc){var nr=newell(V,fc[0]),p0=V[fc[0][0]],D=nr[0]*p0[0]+nr[1]*p0[1]+nr[2]*p0[2],
-   pl=add(108,0,[n9(nr[0]),n9(nr[1]),n9(nr[2]),n6(D),0,'0.','0.','0.','0.'],'00010000'),
-   cps=fc.map(function(lp){var q=lp.concat([lp[0]]),par=[2,q.length];q.forEach(function(i){par.push(n6(V[i][0]),n6(V[i][1]),n6(V[i][2]));});
-    return add(142,0,[0,pl,0,add(106,12,par,'00010000'),2],'00010000');});
-   add(144,0,[pl,1,cps.length-1,cps[0]].concat(cps.slice(1)),'00000000');nf++;});});
+/* --- STEP ile aynı topolojinin soyut B-rep'i (IGES katı modeli için) ---
+   kenar: {a,b (köşe indisleri, a->b yönü), c:{t:'line'}|{t:'circle',z,r,ccw}|{t:'bspl',pts}}
+   yüz: {s:{t:'plane',p,n,x}|{t:'cyl',z,r}|{t:'bsurf',G}, sn (yüz normali yüzey normaliyle aynı mı), loops:[[{e,fw}]]} */
+function brepOf(Bd){var V=Bd.M.V,C=Bd.M.C||[0,0],E=[],em={},ae={},ak={},inner={},faces=[];
+ function edge(a,b){var key=a<b?a+'_'+b:b+'_'+a,ed=em[key];if(ed)return {e:ed.e,fw:ed.a===a};E.push({a:a,b:b,c:{t:'line'}});em[key]={e:E.length-1,a:a};return {e:E.length-1,fw:true};}
+ function lng(lp,i,k0,k1){var a=lp.rows[k0][i],b=lp.rows[k1][i],key=a+'h'+b,k,pts;if(!lp.tw)return edge(a,b);
+  if(!em[key]){pts=[];for(k=k0;k<=k1;k++)pts.push(V[lp.rows[k][i]]);E.push({a:a,b:b,c:{t:'bspl',pts:pts}});em[key]={e:E.length-1,a:a};}return {e:em[key].e,fw:true};}
+ function arcEdge(row,ru){var n=row.length,a=row[ru.s],b=row[ru.e],key=a+'_'+b,P,Q,j,pts;if(ae[key]!==undefined)return ae[key];P=V[a];
+  if(ru.k==='s'){pts=[];for(j=0;j<=ru.m;j++)pts.push(V[row[(ru.s+j)%n]]);E.push({a:a,b:b,c:{t:'bspl',pts:pts}});}
+  else{Q=V[row[(ru.s+1)%n]];E.push({a:a,b:b,c:{t:'circle',z:P[2],r:ru.r,ccw:((P[0]-C[0])*(Q[1]-C[1])-(P[1]-C[1])*(Q[0]-C[0]))>0}});}
+  ae[key]=E.length-1;return ae[key];}
+ (Bd.M.A||[]).forEach(function(lp){var n=lp.r0.length;lp.runs.forEach(function(ru){var j;[lp.r0,lp.r1].forEach(function(row){
+   ak[row[ru.s]+'>'+row[(ru.s+1)%n]]={row:row,ru:ru,fw:true};ak[row[ru.e]+'>'+row[(ru.e-1+n)%n]]={row:row,ru:ru,fw:false};
+   for(j=1;j<ru.m;j++)inner[row[(ru.s+j)%n]]=1;});});});
+ function loopOes(lp){var n=lp.length,k0=0,k,st=0,a,nx,d,e,o=[];while(k0<n&&inner[lp[k0]])k0++;if(k0===n)k0=0;k=k0;
+  while(st<n){a=lp[k%n];nx=lp[(k+1)%n];d=ak[a+'>'+nx];
+   if(d){o.push({e:arcEdge(d.row,d.ru),fw:d.fw});k+=d.ru.m;st+=d.ru.m;}else{e=edge(a,nx);o.push(e);k++;st++;}}
+  return o;}
+ Bd.M.F.forEach(function(fc){var nr,p0,p1,rx,dt,rl;if(fc.cyl)return;
+  nr=newell(V,fc[0]);p0=V[fc[0][0]];p1=V[fc[0][1]];rx=[p1[0]-p0[0],p1[1]-p0[1],p1[2]-p0[2]];dt=rx[0]*nr[0]+rx[1]*nr[1]+rx[2]*nr[2];
+  rx=[rx[0]-dt*nr[0],rx[1]-dt*nr[1],rx[2]-dt*nr[2]];rl=Math.hypot(rx[0],rx[1],rx[2])||1;
+  faces.push({s:{t:'plane',p:p0,n:nr,x:[rx[0]/rl,rx[1]/rl,rx[2]/rl]},sn:true,loops:fc.map(loopOes)});});
+ (Bd.M.A||[]).forEach(function(lp){var R=lp.rows,n=R[0].length;lp.bands.forEach(function(bd){var k0=bd[0],k1=bd[1],r0=R[k0],r1=R[k1];
+  lp.runs.forEach(function(ru){var s=ru.s,e=ru.e,s1=(s+1)%n,l2=lng(lp,e,k0,k1),l4=lng(lp,s,k0,k1),q1=R[k0+1],
+    nq=newell(V,[r0[s],r0[s1],q1[s1],q1[s]]),mx=(V[r0[s]][0]+V[r0[s1]][0])/2-C[0],my=(V[r0[s]][1]+V[r0[s1]][1])/2-C[1],
+    tx=V[r0[s1]][0]-V[r0[s]][0],ty=V[r0[s1]][1]-V[r0[s]][1],G,k,j,rw,sf,sn,
+    lo=[{e:arcEdge(r0,ru),fw:true},{e:l2.e,fw:l2.fw},{e:arcEdge(r1,ru),fw:false},{e:l4.e,fw:!l4.fw}];
+   if(ru.k==='c'){sf={t:'cyl',z:V[r0[s]][2],r:ru.r};sn=nq[0]*mx+nq[1]*my>0;}
+   else{G=[];for(k=k0;k<=k1;k++){rw=[];for(j=0;j<=ru.m;j++)rw.push(V[R[k][(s+j)%n]]);G.push(rw);}sf={t:'bsurf',G:G};sn=nq[0]*ty-nq[1]*tx>0;}
+   faces.push({s:sf,sn:sn,loops:[lo]});});});});
+ return {V:V,C:C,E:E,F:faces};}
+/* Catmull-Rom teğetli parçalı Bézier kontrol noktaları ve düğümleri (STEP'teki bctl/bkn ile aynı) */
+function bzCtl(pts){var m=pts.length-1,T=[],cp=[],i,a,b,f,P,Q;
+ for(i=0;i<=m;i++){a=pts[Math.max(0,i-1)];b=pts[Math.min(m,i+1)];f=(i===0||i===m)?1:0.5;T.push([(b[0]-a[0])*f/3,(b[1]-a[1])*f/3,(b[2]-a[2])*f/3]);}
+ for(i=0;i<m;i++){P=pts[i];Q=pts[i+1];if(!i)cp.push(P);cp.push([P[0]+T[i][0],P[1]+T[i][1],P[2]+T[i][2]],[Q[0]-T[i+1][0],Q[1]-T[i+1][1],Q[2]-T[i+1][2]],Q);}
+ return cp;}
+function bzKnots(m){var k=[],i,j,mu;for(i=0;i<=m;i++){mu=(i===0||i===m)?4:3;for(j=0;j<mu;j++)k.push(i);}return k;}
+/* --- IGES 5.3: katı model (186 MSBO, 514 kabuk, 510 yüz, 508 döngü, 504 kenar, 502 köşe) ---
+   yüzeyler: 190 düzlem, 192 silindir, 128 B-spline; eğriler: 110 doğru, 100 daire yayı, 126 B-spline */
+function igesOf(bodies,name){var ents=[],nf=0,add=function(t,fm,p,st){ents.push({t:t,f:fm,p:p,s:st||'00010000'});return ents.length*2-1;};
+ var num=function(x){return n6(x);},dir=function(v){var l=Math.hypot(v[0],v[1],v[2])||1;return add(123,0,[n9(v[0]/l),n9(v[1]/l),n9(v[2]/l)],'00010200');},
+  pnt=function(p){return add(116,0,[num(p[0]),num(p[1]),num(p[2]),0]);};
+ bodies.forEach(function(Bd){var B=brepOf(Bd),V=B.V,C=B.C,vmap={},vl=[],eRec=[],ep,vp,faces=[];
+  function vi(i){if(vmap[i]===undefined){vl.push(V[i]);vmap[i]=vl.length;}return vmap[i];}
+  /* kenarlar: IGES'te kenar yönü eğri yönüdür; saat yönündeki yaylar ters tanımlanır (rev) */
+  B.E.forEach(function(ed){var A=V[ed.a],Bv=V[ed.b],c=ed.c,cv,rev=false,pts,cp,K,kn,par,i;
+   if(c.t==='line')cv=add(110,0,[num(A[0]),num(A[1]),num(A[2]),num(Bv[0]),num(Bv[1]),num(Bv[2])]);
+   else if(c.t==='circle'){rev=!c.ccw;var S0=rev?Bv:A,S1=rev?A:Bv;cv=add(100,0,[num(c.z),num(C[0]),num(C[1]),num(S0[0]),num(S0[1]),num(S1[0]),num(S1[1])]);}
+   else{pts=c.pts;cp=bzCtl(pts);K=cp.length-1;kn=bzKnots(pts.length-1);par=[K,3,0,0,1,0];kn.forEach(function(x){par.push(x);});
+    for(i=0;i<=K;i++)par.push(1);cp.forEach(function(q){par.push(num(q[0]),num(q[1]),num(q[2]));});par.push(0,pts.length-1,0,0,0);cv=add(126,0,par);}
+   eRec.push({cv:cv,sv:rev?ed.b:ed.a,tv:rev?ed.a:ed.b,rev:rev});});
+  eRec.forEach(function(r){r.svi=vi(r.sv);r.tvi=vi(r.tv);});
+  var vpar=[vl.length];vl.forEach(function(p){vpar.push(num(p[0]),num(p[1]),num(p[2]));});vp=add(502,1,vpar);
+  var epar=[eRec.length];eRec.forEach(function(r){epar.push(r.cv,vp,r.svi,vp,r.tvi);});ep=add(504,1,epar);
+  B.F.forEach(function(f){var s=f.s,sf,lps;
+   if(s.t==='plane')sf=add(190,1,[pnt(s.p),dir(s.n),dir(s.x)]);
+   else if(s.t==='cyl')sf=add(192,1,[pnt([C[0],C[1],s.z]),dir([0,0,1]),num(s.r),dir([1,0,0])]);
+   else{var G=s.G,cu=G.map(bzCtl),nu=cu[0].length,col=[],i,j,nv,par,ku=bzKnots(G[0].length-1),kv=bzKnots(G.length-1);
+    for(i=0;i<nu;i++)col.push(bzCtl(cu.map(function(r){return r[i];})));nv=col[0].length;
+    par=[nu-1,nv-1,3,3,0,0,1,0,0];ku.forEach(function(x){par.push(x);});kv.forEach(function(x){par.push(x);});
+    for(i=0;i<nu*nv;i++)par.push(1);
+    for(j=0;j<nv;j++)for(i=0;i<nu;i++)par.push(num(col[i][j][0]),num(col[i][j][1]),num(col[i][j][2]));
+    par.push(0,G[0].length-1,0,G.length-1);sf=add(128,0,par);}
+   lps=f.loops.map(function(lo){var par=[lo.length];lo.forEach(function(o){var r=eRec[o.e];par.push(0,ep,o.e+1,(o.fw!==r.rev)?1:0,0);});return add(508,1,par);});
+   faces.push({p:add(510,1,[sf,lps.length,1].concat(lps)),of:f.sn?1:0});});
+  var spar=[faces.length];faces.forEach(function(f){spar.push(f.p,f.of);});
+  add(186,0,[add(514,1,spar),1,0],'00000000');nf+=faces.length;});
  var pad=function(x,w){x=String(x);while(x.length<w)x=' '+x;return x;},rp=function(x,w){x=String(x);while(x.length<w)x+=' ';return x;},
   H=function(t){return t.length+'H'+t;},dt=new Date(),ds=dt.getFullYear()+('0'+(dt.getMonth()+1)).slice(-2)+('0'+dt.getDate()).slice(-2)+'.'+('0'+dt.getHours()).slice(-2)+('0'+dt.getMinutes()).slice(-2)+('0'+dt.getSeconds()).slice(-2),
-  Sl=[rp('GEAR.EO gear model - IGES 5.3 trimmed planar surfaces',72)+'S'+pad(1,7)],
+  Sl=[rp('GEAR.EO gear model - IGES 5.3 solid (MSBO 186)',72)+'S'+pad(1,7)],
   g=[H(','),H(';'),H('GEAR.EO'),H(name+'.igs'),H('GEAR.EO'),H('1.0'),32,38,6,308,15,H('GEAR.EO'),'1.0',2,H('MM'),1,'1.0',H(ds),'0.0001','10000.0',H('GEAR.EO'),H('GEAR.EO'),11,0,H(ds)].join(',')+';',Gl=[],Dl=[],Pl=[],i;
  for(i=0;i<g.length;i+=72)Gl.push(rp(g.slice(i,i+72),72)+'G'+pad(Gl.length+1,7));
  ents.forEach(function(e,k){var de=k*2+1,toks=[e.t].concat(e.p),lines=[],cur='',j,tk,start=Pl.length+1;
